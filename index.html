@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ペット世話ログ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<div class="max-w-6xl mx-auto p-4">
+  <header class="mb-4">
+    <h1 class="text-2xl font-bold">ペット世話ログ</h1>
+    <p class="text-sm text-slate-600">最大5匹のペットを登録し、日次5項目（食事/散歩/トイレ/通院/投薬）+ メモを記録。30日ヒートマップで可視化。</p>
+  </header>
+
+  <section class="bg-white rounded shadow p-3 mb-4">
+    <h2 class="text-lg font-semibold mb-2">ペット登録（最大5匹）</h2>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-sm">
+      <label class="flex flex-col">名前
+        <input id="petName" type="text" maxlength="20" class="border rounded px-2 py-1" placeholder="例: ポチ" aria-label="ペット名">
+      </label>
+      <label class="flex flex-col">種類
+        <select id="petKind" class="border rounded px-2 py-1" aria-label="種類">
+          <option value="犬">犬</option>
+          <option value="猫">猫</option>
+          <option value="小動物">小動物</option>
+          <option value="鳥">鳥</option>
+          <option value="魚">魚</option>
+          <option value="その他">その他</option>
+        </select>
+      </label>
+      <label class="flex flex-col">次回通院日（任意）
+        <input id="petNext" type="date" class="border rounded px-2 py-1" aria-label="次回通院日">
+      </label>
+    </div>
+    <div class="flex flex-wrap gap-2 mt-2">
+      <button id="addPet" class="bg-blue-600 text-white text-sm px-3 py-1 rounded hover:bg-blue-700">追加 / 更新</button>
+      <button id="clearForm" class="bg-slate-200 text-sm px-3 py-1 rounded hover:bg-slate-300">クリア</button>
+      <span id="petStatus" class="text-xs text-slate-500" role="status"></span>
+    </div>
+    <div id="petList" class="mt-3 flex flex-wrap gap-2"></div>
+  </section>
+
+  <section class="bg-white rounded shadow p-3 mb-4">
+    <h2 class="text-lg font-semibold mb-2">本日の世話記録</h2>
+    <div class="mb-2">
+      <label class="text-xs">対象ペット
+        <select id="activePet" class="border rounded px-2 py-1 text-sm" aria-label="対象ペット"></select>
+      </label>
+      <label class="text-xs ml-2">日付
+        <input id="targetDate" type="date" class="border rounded px-2 py-1 text-sm" aria-label="日付">
+      </label>
+    </div>
+    <div id="careForm" class="grid grid-cols-2 md:grid-cols-5 gap-2 text-sm mb-2"></div>
+    <label class="text-xs block">メモ
+      <textarea id="careMemo" maxlength="200" rows="2" class="border rounded px-2 py-1 w-full text-sm" placeholder="自由メモ" aria-label="メモ"></textarea>
+    </label>
+    <div class="flex flex-wrap gap-2 mt-2">
+      <button id="saveCare" class="bg-blue-600 text-white text-sm px-3 py-1 rounded hover:bg-blue-700">記録保存</button>
+      <button id="exportCsv" class="bg-indigo-600 text-white text-sm px-3 py-1 rounded hover:bg-indigo-700">CSVエクスポート</button>
+      <span id="careStatus" class="text-xs text-slate-500" role="status"></span>
+    </div>
+  </section>
+
+  <section class="bg-white rounded shadow p-3 mb-4">
+    <h2 class="text-lg font-semibold mb-2">月次集計（直近30日）</h2>
+    <div id="monthSummary" class="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm"></div>
+  </section>
+
+  <section class="bg-white rounded shadow p-3 mb-4">
+    <h2 class="text-lg font-semibold mb-2">30日カレンダーヒートマップ</h2>
+    <div class="mb-2">
+      <label class="text-xs">表示項目
+        <select id="heatItem" class="border rounded px-2 py-1 text-sm" aria-label="表示項目">
+          <option value="all">全項目（合計）</option>
+          <option value="meal">食事</option>
+          <option value="walk">散歩</option>
+          <option value="toilet">トイレ</option>
+          <option value="vet">通院</option>
+          <option value="med">投薬</option>
+        </select>
+      </label>
+    </div>
+    <div id="heatmap" class="grid gap-1 text-[10px]"></div>
+  </section>
+
+  <section class="bg-white rounded shadow p-3 mb-4">
+    <h2 class="text-lg font-semibold mb-2">通院アラート</h2>
+    <div id="vetAlert" class="text-sm"></div>
+  </section>
+
+  <footer class="text-xs text-slate-500 text-center py-4">
+    データはローカル保存のみ・サーバ送信なし。医療判断はかかりつけ獣医に相談・本ツールは記録補助のみ。
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const SLUG = "petlog_";
+  const KEY_PETS = SLUG + "pets";
+  const KEY_LOGS = SLUG + "logs";
+  const MAX_PETS = 5;
+  const ITEMS = [
+    {key:"meal", label:"食事"},
+    {key:"walk", label:"散歩"},
+    {key:"toilet", label:"トイレ"},
+    {key:"vet", label:"通院"},
+    {key:"med", label:"投薬"}
+  ];
+  const $ = (s)=>document.querySelector(s);
+
+  let pets = loadPets();
+  let logs = loadLogs();
+  let editPetId = null;
+  let activePetId = pets[0] ? pets[0].id : null;
+
+  function loadPets(){
+    try { return JSON.parse(localStorage.getItem(KEY_PETS)||"[]"); } catch(e){ return []; }
+  }
+  function loadLogs(){
+    try { return JSON.parse(localStorage.getItem(KEY_LOGS)||"{}"); } catch(e){ return {}; }
+  }
+  function savePets(){ localStorage.setItem(KEY_PETS, JSON.stringify(pets)); }
+  function saveLogs(){ localStorage.setItem(KEY_LOGS, JSON.stringify(logs)); }
+  function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+  function todayStr(){ return new Date().toISOString().slice(0,10); }
+
+  function setStatus(id, msg){
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    setTimeout(()=>{ el.textContent=""; }, 2000);
+  }
+
+  function readPetForm(){
+    return {
+      name: $("#petName").value.trim(),
+      kind: $("#petKind").value,
+      next: $("#petNext").value
+    };
+  }
+  function writePetForm(p){
+    $("#petName").value = p.name||"";
+    $("#petKind").value = p.kind||"犬";
+    $("#petNext").value = p.next||"";
+  }
+  function clearPetForm(){
+    editPetId = null;
+    writePetForm({});
+    $("#addPet").textContent = "追加 / 更新";
+  }
+
+  function addOrUpdatePet(){
+    const f = readPetForm();
+    if (!f.name){ setStatus("petStatus", "名前を入力"); return; }
+    if (editPetId){
+      const idx = pets.findIndex(p=>p.id===editPetId);
+      if (idx >= 0){ pets[idx] = Object.assign({}, pets[idx], f); }
+      setStatus("petStatus", "更新しました");
+    } else {
+      if (pets.length >= MAX_PETS){ setStatus("petStatus", "最大"+MAX_PETS+"匹まで"); return; }
+      const p = Object.assign({id:uid()}, f);
+      pets.push(p);
+      if (!activePetId) activePetId = p.id;
+      setStatus("petStatus", "追加しました");
+    }
+    savePets();
+    clearPetForm();
+    renderPetList();
+    renderActiveSelect();
+    renderHeatmap();
+    renderMonthSummary();
+    renderVetAlert();
+  }
+
+  function editPet(id){
+    const p = pets.find(x=>x.id===id);
+    if (!p) return;
+    editPetId = id;
+    writePetForm(p);
+    $("#addPet").textContent = "更新を保存";
+  }
+  function deletePet(id){
+    if (!confirm("ペットを削除しますか？（記録も削除されます）")) return;
+    pets = pets.filter(p=>p.id!==id);
+    delete logs[id];
+    savePets(); saveLogs();
+    if (activePetId === id) activePetId = pets[0]?pets[0].id:null;
+    if (editPetId === id) clearPetForm();
+    renderPetList(); renderActiveSelect(); renderCareForm(); renderHeatmap(); renderMonthSummary(); renderVetAlert();
+  }
+
+  function renderPetList(){
+    const el = $("#petList");
+    el.innerHTML = "";
+    if (!pets.length){ el.innerHTML = '<div class="text-xs text-slate-400">ペット未登録</div>'; return; }
+    pets.forEach(p=>{
+      const div = document.createElement("div");
+      div.className = "bg-slate-100 rounded px-2 py-1 text-xs flex items-center gap-2";
+      div.innerHTML = '<span class="font-semibold">'+esc(p.name)+'</span>'
+        + '<span class="text-slate-500">['+esc(p.kind)+']</span>'
+        + (p.next?'<span class="text-blue-600">次回:'+esc(p.next)+'</span>':'')
+        + ' <button data-act="edit-pet" data-id="'+p.id+'" class="text-blue-600 hover:underline">編集</button>'
+        + ' <button data-act="del-pet" data-id="'+p.id+'" class="text-red-600 hover:underline">削除</button>';
+      el.appendChild(div);
+    });
+  }
+
+  function renderActiveSelect(){
+    const sel = $("#activePet");
+    sel.innerHTML = "";
+    pets.forEach(p=>{
+      const opt = document.createElement("option");
+      opt.value = p.id; opt.textContent = p.name+"（"+p.kind+"）";
+      sel.appendChild(opt);
+    });
+    if (activePetId) sel.value = activePetId;
+    if (!$("#targetDate").value) $("#targetDate").value = todayStr();
+    renderCareForm();
+  }
+
+  function renderCareForm(){
+    const el = $("#careForm");
+    el.innerHTML = "";
+    const date = $("#targetDate").value || todayStr();
+    const cur = (activePetId && logs[activePetId] && logs[activePetId][date]) || {};
+    ITEMS.forEach(it=>{
+      const checked = cur[it.key] ? "checked" : "";
+      const wrap = document.createElement("label");
+      wrap.className = "bg-slate-50 rounded p-2 flex items-center gap-2 cursor-pointer";
+      wrap.innerHTML = '<input type="checkbox" data-item="'+it.key+'" '+checked+' aria-label="'+it.label+'"><span>'+it.label+'</span>';
+      el.appendChild(wrap);
+    });
+    $("#careMemo").value = cur.memo || "";
+  }
+
+  function saveCare(){
+    if (!activePetId){ setStatus("careStatus", "ペットを登録してください"); return; }
+    const date = $("#targetDate").value || todayStr();
+    if (!logs[activePetId]) logs[activePetId] = {};
+    const entry = {};
+    document.querySelectorAll('#careForm input[type=checkbox]').forEach(c=>{
+      entry[c.dataset.item] = c.checked;
+    });
+    entry.memo = $("#careMemo").value.trim();
+    logs[activePetId][date] = entry;
+    saveLogs();
+    setStatus("careStatus", "記録保存");
+    renderHeatmap();
+    renderMonthSummary();
+  }
+
+  function renderMonthSummary(){
+    const el = $("#monthSummary");
+    el.innerHTML = "";
+    if (!activePetId){ el.innerHTML = '<div class="text-xs text-slate-400">ペット未選択</div>'; return; }
+    const counts = {};
+    ITEMS.forEach(it=>counts[it.key]=0);
+    const petLogs = logs[activePetId] || {};
+    const cutoff = new Date(); cutoff.setDate(cutoff.getDate()-30);
+    Object.keys(petLogs).forEach(d=>{
+      if (new Date(d) >= cutoff){
+        ITEMS.forEach(it=>{ if (petLogs[d][it.key]) counts[it.key]++; });
+      }
+    });
+    ITEMS.forEach(it=>{
+      const div = document.createElement("div");
+      div.className = "bg-slate-100 rounded p-2 text-center";
+      div.innerHTML = '<div class="text-xs text-slate-500">'+it.label+'</div><div class="text-xl font-bold">'+counts[it.key]+'</div>';
+      el.appendChild(div);
+    });
+  }
+
+  function renderHeatmap(){
+    const el = $("#heatmap");
+    el.innerHTML = "";
+    el.style.gridTemplateColumns = "repeat(10, minmax(0, 1fr))";
+    if (!activePetId){ el.innerHTML = '<div class="text-xs text-slate-400 col-span-10">ペット未選択</div>'; return; }
+    const item = $("#heatItem").value;
+    const petLogs = logs[activePetId] || {};
+    const now = new Date();
+    for (let i=29;i>=0;i--){
+      const d = new Date(now); d.setDate(d.getDate()-i);
+      const ds = d.toISOString().slice(0,10);
+      const entry = petLogs[ds] || {};
+      let count = 0;
+      if (item === "all"){
+        ITEMS.forEach(it=>{ if (entry[it.key]) count++; });
+      } else {
+        count = entry[item] ? 1 : 0;
+      }
+      const max = item === "all" ? 5 : 1;
+      const ratio = max ? count/max : 0;
+      let bg = "bg-slate-100";
+      if (ratio > 0 && ratio <= 0.25) bg = "bg-emerald-100";
+      else if (ratio <= 0.5) bg = "bg-emerald-200";
+      else if (ratio <= 0.75) bg = "bg-emerald-400";
+      else if (ratio > 0.75) bg = "bg-emerald-600 text-white";
+      const cell = document.createElement("div");
+      cell.className = bg+" rounded p-1 text-center";
+      cell.title = ds+" 件数:"+count;
+      cell.innerHTML = '<div>'+ds.slice(5)+'</div><div class="font-bold">'+count+'</div>';
+      el.appendChild(cell);
+    }
+  }
+
+  function renderVetAlert(){
+    const el = $("#vetAlert");
+    el.innerHTML = "";
+    const today = new Date(); today.setHours(0,0,0,0);
+    const upcoming = pets.filter(p=>p.next).map(p=>{
+      const d = new Date(p.next);
+      const diff = Math.round((d.getTime()-today.getTime())/(1000*60*60*24));
+      return {p, diff};
+    }).sort((a,b)=>a.diff-b.diff);
+    if (!upcoming.length){ el.innerHTML = '<div class="text-slate-400">通院予定なし</div>'; return; }
+    upcoming.forEach(u=>{
+      const cls = u.diff < 0 ? "bg-red-100 text-red-700" : (u.diff <= 7 ? "bg-amber-100 text-amber-700" : "bg-slate-100");
+      const lbl = u.diff < 0 ? (Math.abs(u.diff)+"日経過") : (u.diff === 0 ? "本日" : ("あと"+u.diff+"日"));
+      const div = document.createElement("div");
+      div.className = cls+" rounded px-2 py-1 mb-1";
+      div.textContent = u.p.name+"（"+u.p.kind+"）: "+u.p.next+" — "+lbl;
+      el.appendChild(div);
+    });
+  }
+
+  function exportCsv(){
+    const header = ["petName","kind","date","meal","walk","toilet","vet","med","memo"];
+    const lines = [header.join(",")];
+    pets.forEach(p=>{
+      const petLogs = logs[p.id] || {};
+      Object.keys(petLogs).sort().forEach(d=>{
+        const e = petLogs[d];
+        const row = [p.name, p.kind, d, !!e.meal, !!e.walk, !!e.toilet, !!e.vet, !!e.med, e.memo||""];
+        lines.push(row.map(csvCell).join(","));
+      });
+    });
+    const blob = new Blob([lines.join("\n")], {type:"text/csv"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "pet-care-log.csv";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  function csvCell(v){
+    const s = String(v).replace(/"/g,'""');
+    return /[",\n]/.test(s) ? '"'+s+'"' : s;
+  }
+
+  function esc(s){
+    return String(s==null?"":s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+
+  document.addEventListener("click", function(e){
+    const t = e.target;
+    if (t.id === "addPet") addOrUpdatePet();
+    else if (t.id === "clearForm") clearPetForm();
+    else if (t.id === "saveCare") saveCare();
+    else if (t.id === "exportCsv") exportCsv();
+    else if (t.dataset && t.dataset.act === "edit-pet") editPet(t.dataset.id);
+    else if (t.dataset && t.dataset.act === "del-pet") deletePet(t.dataset.id);
+  });
+  $("#activePet").addEventListener("change", function(e){ activePetId = e.target.value; renderCareForm(); renderHeatmap(); renderMonthSummary(); });
+  $("#targetDate").addEventListener("change", renderCareForm);
+  $("#heatItem").addEventListener("change", renderHeatmap);
+
+  renderPetList();
+  renderActiveSelect();
+  renderHeatmap();
+  renderMonthSummary();
+  renderVetAlert();
+})();
+</script>
+</body>
+</html>
